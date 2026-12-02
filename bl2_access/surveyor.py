@@ -52,14 +52,17 @@ def level_bounds(pc: Any) -> tuple | None:
     if len(pts) < 5:
         return None
 
-    def span(i: int, lo_m: float, hi_m: float) -> tuple[float, float]:
+    def span(i: int, lo_m: float, hi_m: float, keep: int) -> tuple[float, float]:
         v = sorted(p[i] for p in pts)
         n = len(v)
-        return v[max(0, n // 100)] - lo_m, v[min(n - 1, n * 99 // 100)] + hi_m
+        cut = (100 - keep) // 2
+        return v[max(0, n * cut // 100)] - lo_m, v[min(n - 1, n * (100 - cut) // 100)] + hi_m
 
-    x0, x1 = span(0, 2500, 2500)
-    y0, y1 = span(1, 2500, 2500)
-    z0, z1 = span(2, 2000, 3000)
+    x0, x1 = span(0, 2500, 2500, 98)
+    y0, y1 = span(1, 2500, 2500, 98)
+    # Heights: the middle 90% only. The game parks some objects far below the map (Windshear
+    # Waste has some 1.9 km down), and a range that deep makes every measurement slower.
+    z0, z1 = span(2, 2500, 3500, 90)
     return (x0, y0, z0, x1, y1, z1)
 
 

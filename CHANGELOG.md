@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **"Jump over" only when you can land**: the blocked message said "Low obstacle. Jump over" whenever the line at
+  jump height was clear, even in front of a rock face rising past jump height just behind a low lip (below
+  Claptrap's raised area). It now also checks there's somewhere to land; otherwise it says "Blocked" and the way
+  through.
+- **Faster surveys**: a level's height range ignores the few objects the game parks far below the map.
 - **Surveyed level maps**: routes can now come from a map of the whole level, measured ahead of time with the game's own
   line tests: every floor you can stand on, one metre apart, and where you can walk, jump up or drop down between them.
   When a level has one, the beacon routes over it first (it works even before the mod's line tests are ready).

@@ -621,10 +621,26 @@ def blockage(pawn: Any, angle: float, jump_height: float, reach: float = 120.0) 
         a = angle + sign * math.radians(60)
         return bool(line(a, 40, 200)) and bool(line(a, 130, 200)) and floor_at(a, 150)
 
+    def landing() -> bool:
+        """Somewhere to land: ground on top of (or past) the obstacle, no higher than you can
+        jump, and not still rising steeply just past it (a slope too steep to stand on).
+        A steep rock face is clear at jump height too, but there's nothing to land on."""
+        hs = []
+        for r in (reach, reach + 60):
+            if line(angle, jump_height + 10, r) is not True:
+                return False      # a face rising past jump height before there: nowhere to land
+            px, py = x + math.cos(angle) * r, y + math.sin(angle) * r
+            g = ground_z(pawn, px, py, feet + jump_height + 10, depth=jump_height + 90)
+            if g is None:
+                return False
+            hs.append(g)
+        return hs[1] - hs[0] <= 50     # not still rising steeply (a slope too steep to stand on)
+
+    jumpable = knee is False and top is True and chest is True and landing()
     return {
         "knee_blocked": knee is False,
-        "jumpable": knee is False and top is True and chest is True,
-        "wall": knee is False and (top is False or chest is False),
+        "jumpable": jumpable,
+        "wall": knee is False and not jumpable,
         "left_open": open_side(-1),
         "right_open": open_side(1),
     }

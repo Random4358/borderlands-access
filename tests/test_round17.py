@@ -1,4 +1,4 @@
-﻿"""Tests for: character descriptions, silence in menus, scanner categories."""
+"""Tests for: character descriptions, silence in menus, scanner categories."""
 import enum, sys, time, types
 from types import SimpleNamespace as NS
 
@@ -125,6 +125,11 @@ assert G.blockage(Pawn([crate]), 0.0, 100)["jumpable"]
 wall = Box(60, 80, -50, 2000, 400)            # tall, covers ahead and to the right; open to the left (-Y)
 b = G.blockage(Pawn([wall]), 0.0, 100)
 assert b["wall"] and b["left_open"] and not b["right_open"], b
+# a low lip in front of a rock face that rises past jump height just behind it: clear at jump height
+# right in front, but nowhere to land, so not "jump over" (the Find new gear cliff)
+lip, face = Box(60, 1000, -300, 300, -30), Box(150, 1000, -300, 300, 600)
+b = G.blockage(Pawn([lip, face]), 0.0, 100)
+assert not b["jumpable"] and b["wall"], b
 assert G.move_intent(Pawn([])) is None
 p = Pawn([]); p.Acceleration = NS(X=0, Y=500, Z=0); assert G.move_intent(p) == (0.0, 1.0)
 print("blockage OK")
