@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Level data recorded**: the first time you enter a level, a few seconds after it loads, the mod writes its mission
+  logic (the level script: events, actions, their links and comments), the objects that tie level things to
+  missions, and everything placed in it, to logs\levels\<level>.jsonl; and once per session every mission, stage and
+  objective to logs\levels\_missions.jsonl. Spread over frames so the game doesn't stall. "Record level data" in the
+  General options; the bla_level console command records the current level again.
 - **Objectives point at the right thing**: the game can leave a finished objective's marker up (the Defend Claptrap
   marker stays during Find new gear, over open ground). The mod used to call it by the current objective's name and
   lead you there. Now it keeps its own name, says it's finished, and isn't used for guidance. Instead the mod asks

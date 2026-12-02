@@ -254,6 +254,14 @@ During each cutscene the game takes a screenshot every second, and `logs\cutscen
 and how far into it each one was. Send the screenshots and that file, and descriptions can be written from them. Leave
 capture off otherwise.
 
+## Level data
+
+The first time you enter a level, the mod records the level's mission logic and everything placed in it to
+`logs\levels\<level>.jsonl` (and every mission and objective to `logs\levels\_missions.jsonl`). It's used to work out
+what objectives need and how levels are laid out, so guidance can be fixed for everyone. It takes a few seconds,
+spread out so the game doesn't stall. Turn it off with "Record level data" in the General options; the `bla_level`
+console command records the level you're in again.
+
 ## Options
 
 Every option is in the mod menu, in these groups: General (volume, speech output, test button), Controller and menus,

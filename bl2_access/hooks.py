@@ -117,6 +117,12 @@ def on_tick(obj: Any, args: Any, ret: Any, func: Any) -> None:
             cutscenes.tick()
         except Exception:
             _report("cutscene tick")
+        try:
+            from .levelmap import levelmap
+
+            levelmap.tick()
+        except Exception:
+            _report("level data tick")
         features.tick()
     except Exception:
         _report("tick")

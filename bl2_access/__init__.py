@@ -57,7 +57,11 @@ opt_cutscene_desc = BoolOption(
 )
 opt_cutscene_capture = BoolOption(
     "Cutscene capture, for writing descriptions", False,
-    description="Takes a screenshot every second during cutscenes and notes which cutscene it was in logs\cutscene_capture.txt, so descriptions can be written for it. Leave off unless you are helping write descriptions.",
+    description="Takes a screenshot every second during cutscenes and notes which cutscene it was in logs\\cutscene_capture.txt, so descriptions can be written for it. Leave off unless you are helping write descriptions.",
+)
+opt_level_data = BoolOption(
+    "Record level data", True,
+    description="The first time you enter a level, writes its mission logic and everything placed in it to logs\\levels, a few seconds after it loads. Used to work out what objectives need and how levels are laid out. The bla_level console command records the level again.",
 )
 opt_menu_desc = BoolOption("Read option descriptions", True, description="In options menus, read the help text after each entry.")
 
@@ -167,7 +171,7 @@ SOUND_OPTS = {
 }
 
 OPTIONS = [
-    GroupedOption("General", [opt_volume, opt_speech, opt_prism_stdcall, opt_test, opt_diagnostics, opt_direct_trace, opt_auto_trace]),
+    GroupedOption("General", [opt_volume, opt_speech, opt_prism_stdcall, opt_test, opt_diagnostics, opt_direct_trace, opt_auto_trace, opt_level_data]),
     GroupedOption("Controller and menus", [opt_modifier, opt_menu_sounds, opt_menu_announce, opt_menu_reader, opt_menu_desc]),
     GroupedOption("Enemy radar", [opt_radar, opt_enemy_sound, opt_enemy_volume, opt_radar_range, opt_radar_max, opt_radar_hidden, opt_all_ai]),
     GroupedOption("Targeting", [opt_targeting, opt_speak_target, opt_aim_mode, opt_aim_assist]),
@@ -211,6 +215,9 @@ def sync_settings() -> None:
 
     cutscenes.enabled = opt_cutscene_desc.value
     cutscenes.capture = opt_cutscene_capture.value
+    from .levelmap import levelmap
+
+    levelmap.enabled = opt_level_data.value
     s.jump = opt_jump.value
     s.speak_blocked = opt_speak_blocked.value
     s.loot_sounds = opt_loot_sounds.value
@@ -324,6 +331,12 @@ def on_enable() -> None:
         print(f"[Borderlands Access] status menu reader unavailable: {e}")
     trace.register_commands()
     try:
+        from .levelmap import register_command
+
+        register_command()
+    except Exception:
+        pass
+    try:
         from .cutscenes import cutscenes
 
         cutscenes.register()
@@ -370,6 +383,12 @@ def on_disable() -> None:
         from .cutscenes import cutscenes
 
         cutscenes.unregister()
+    except Exception:
+        pass
+    try:
+        from .levelmap import unregister_command
+
+        unregister_command()
     except Exception:
         pass
     try:
