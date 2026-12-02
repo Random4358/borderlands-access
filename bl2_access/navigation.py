@@ -165,6 +165,15 @@ class Route:
             return self.node
         if pawn is None:
             return target_pos
+        # A surveyed map of this level (shipped with the mod): routes from it, measured ahead of
+        # time over the whole level, come first.
+        navmap = self._navmap(pc)
+        if navmap is not None:
+            planned = self._planned(pawn, target_pos, now, navmap)
+            steer = self._steer(pawn, eye, target_pos, now)   # also watches for snags
+            if planned is not None and now >= self.forced_until:
+                return planned
+            return steer
         known = self._known(pawn, eye, target_pos, now)
         if known is not None and self.known_done:
             return known                    # a way someone has actually walked, all the way there
@@ -296,7 +305,20 @@ class Route:
                    f"target at ({target_pos[0]:.0f}, {target_pos[1]:.0f}, {target_pos[2]:.0f}), "
                    f"you at ({eye[0]:.0f}, {eye[1]:.0f}, {eye[2]:.0f})")
 
-    def _planned(self, pawn: Any, target_pos: tuple, now: float) -> tuple | None:
+    def _navmap(self, pc: Any) -> Any:
+        try:
+            raw = str(pc.WorldInfo.GetMapName(False))
+        except Exception:
+            return None
+        from .navmap import for_map
+
+        m = for_map(raw)
+        if m is not getattr(self, "navmap_used", None):
+            self.navmap_used = m
+            self.planner = None            # a different level: plan afresh
+        return m
+
+    def _planned(self, pawn: Any, target_pos: tuple, now: float, navmap: Any = None) -> tuple | None:
         """The next point on the planned route, planning and re-planning as needed.
 
         * Far from the target (over 35 m) the search uses a coarse 1.8 m grid, enough for open
@@ -311,18 +333,23 @@ class Route:
 
         loc = game.location(pawn)
         feet = game.feet_z(pawn)
-        if loc is None or feet is None or not game.FLOOR_SEEN:
+        if loc is None or feet is None or (navmap is None and not game.FLOOR_SEEN):
             return None   # no working line test yet: a plan from wrong answers would mislead you
         here = (loc[0], loc[1], feet)
         if self.planner is None:
-            self.planner = GridPlanner(lambda a, b: game.fast_trace(pawn, a, b))
+            if navmap is not None:
+                from .navmap import MapPlanner
+
+                self.planner = MapPlanner(navmap)
+            else:
+                self.planner = GridPlanner(lambda a, b: game.fast_trace(pawn, a, b))
             self.path, self.path_kind, self.limit, self.last_gap = [], "", PLAN_CELLS, None
             self.runs_seen, self.watch, self.announced = 0, None, False
         pl = self.planner
         # coarse grid far away; a margin either side so hovering near 35 m doesn't re-plan over and over
         gap = math.dist(here[:2], target_pos[:2])
         far = gap > (FAR - 300 if getattr(self, "path_cell", 90.0) == 180.0 and self.path else FAR + 300)
-        cell = 180.0 if far else 90.0
+        cell = navmap.cell if navmap is not None else (180.0 if far else 90.0)
         path = self.path
         off_route = bool(path) and min(math.dist(here[:2], q[:2]) for q in path) > cell * 2.5
         at_end = bool(path) and self.path_kind == "partial" and math.dist(here[:2], path[-1][:2]) < cell * 1.2
@@ -340,7 +367,7 @@ class Route:
             self._note("route planner: you've moved on since the search began; searching again from here")
         if stale or (pl.state != "running" and (not path or due or off_route or at_end or grain_changed)):
             # Start from the ground actually under you (measured), not an estimate from your height.
-            ground = game.ground_z(pawn, loc[0], loc[1], loc[2])
+            ground = game.ground_z(pawn, loc[0], loc[1], loc[2]) if game.FLOOR_SEEN else None
             start = (loc[0], loc[1], ground if ground is not None else feet)
             self.start_note = (f"you at ({loc[0]:.0f}, {loc[1]:.0f}), body {loc[2]:.0f}, estimated feet {feet:.0f}, "
                                f"measured ground {'none' if ground is None else f'{ground:.0f}'}")
@@ -358,7 +385,12 @@ class Route:
 
         def visible(q: tuple) -> bool:
             """Can you walk straight there? Checked along both sides of your body as well as the
-            middle, so a line that only just clears a corner doesn't leave you snagged on it."""
+            middle, so a line that only just clears a corner doesn't leave you snagged on it.
+            (Without working line tests, on a surveyed map: while the route itself runs straight.)"""
+            if not game.FLOOR_SEEN:
+                k = self.path.index(q) if q in self.path else 0
+                at = getattr(self, "path_at", 0)
+                return k <= at + 1 or _straight(self.path[at], q, self.path[at:k + 1], 45.0)
             dx, dy = q[0] - here[0], q[1] - here[1]
             n = math.hypot(dx, dy) or 1.0
             sx, sy = -dy / n * BODY, dx / n * BODY

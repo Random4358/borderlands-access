@@ -254,6 +254,16 @@ During each cutscene the game takes a screenshot every second, and `logs\cutscen
 and how far into it each one was. Send the screenshots and that file, and descriptions can be written from them. Leave
 capture off otherwise.
 
+## Surveyed level maps
+
+Routes are best on levels the mod has a surveyed map of: a map of the whole level, measured with the game's own line
+tests, of every floor you can stand on (one metre apart) and where you can walk, jump up or drop down between them.
+Maps come with the mod in `nav_maps\`. A level without one is surveyed in the background while you play, a little
+each frame (a big level takes around half an hour); after that, routes there use it. Turn that off with "Survey levels
+in the background" in the General options. Console commands: `bla_survey` surveys the level you're in at full speed
+(the game runs slowly for a few minutes, with spoken progress); `bla_survey all` loads every level without a map in
+turn and surveys it. That one moves your character between levels, so use a spare character for it.
+
 ## Level data
 
 The first time you enter a level, the mod records the level's mission logic and everything placed in it to

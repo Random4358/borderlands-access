@@ -123,6 +123,12 @@ def on_tick(obj: Any, args: Any, ret: Any, func: Any) -> None:
             levelmap.tick()
         except Exception:
             _report("level data tick")
+        try:
+            from .surveyor import surveyor
+
+            surveyor.tick()
+        except Exception:
+            _report("survey tick")
         features.tick()
     except Exception:
         _report("tick")

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Surveyed level maps**: routes can now come from a map of the whole level, measured ahead of time with the game's own
+  line tests: every floor you can stand on, one metre apart, and where you can walk, jump up or drop down between them.
+  When a level has one, the beacon routes over it first (it works even before the mod's line tests are ready).
+  Maps ship with the mod (nav_maps\), and any level without one is surveyed in the background while you play
+  ("Survey levels in the background", General options). Console: bla_survey surveys the level you're in at full
+  speed; bla_survey all loads and surveys every level in turn, for preparing a release.
 - **Level data recorded**: the first time you enter a level, a few seconds after it loads, the mod writes its mission
   logic (the level script: events, actions, their links and comments), the objects that tie level things to
   missions, and everything placed in it, to logs\levels\<level>.jsonl; and once per session every mission, stage and

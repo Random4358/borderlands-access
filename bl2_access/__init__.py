@@ -63,6 +63,10 @@ opt_level_data = BoolOption(
     "Record level data", True,
     description="The first time you enter a level, writes its mission logic and everything placed in it to logs\\levels, a few seconds after it loads. Used to work out what objectives need and how levels are laid out. The bla_level console command records the level again.",
 )
+opt_survey_bg = BoolOption(
+    "Survey levels in the background", True,
+    description="For a level the mod has no map of yet, measures where you can walk, jump and drop across the whole level while you play, a little each frame, and saves the map so routes there work properly from then on. It can take half an hour or so for a big level. The bla_survey console command surveys the level you are in at full speed instead.",
+)
 opt_menu_desc = BoolOption("Read option descriptions", True, description="In options menus, read the help text after each entry.")
 
 opt_radar = BoolOption("Enemy radar", True, description="Sounds for nearby enemies, panned to where they are compared with your aim, louder when closer, muffled when behind you or behind cover.")
@@ -171,7 +175,7 @@ SOUND_OPTS = {
 }
 
 OPTIONS = [
-    GroupedOption("General", [opt_volume, opt_speech, opt_prism_stdcall, opt_test, opt_diagnostics, opt_direct_trace, opt_auto_trace, opt_level_data]),
+    GroupedOption("General", [opt_volume, opt_speech, opt_prism_stdcall, opt_test, opt_diagnostics, opt_direct_trace, opt_auto_trace, opt_level_data, opt_survey_bg]),
     GroupedOption("Controller and menus", [opt_modifier, opt_menu_sounds, opt_menu_announce, opt_menu_reader, opt_menu_desc]),
     GroupedOption("Enemy radar", [opt_radar, opt_enemy_sound, opt_enemy_volume, opt_radar_range, opt_radar_max, opt_radar_hidden, opt_all_ai]),
     GroupedOption("Targeting", [opt_targeting, opt_speak_target, opt_aim_mode, opt_aim_assist]),
@@ -218,6 +222,9 @@ def sync_settings() -> None:
     from .levelmap import levelmap
 
     levelmap.enabled = opt_level_data.value
+    from .surveyor import surveyor
+
+    surveyor.background = opt_survey_bg.value
     s.jump = opt_jump.value
     s.speak_blocked = opt_speak_blocked.value
     s.loot_sounds = opt_loot_sounds.value
@@ -337,6 +344,12 @@ def on_enable() -> None:
     except Exception:
         pass
     try:
+        from .surveyor import register_command as register_survey
+
+        register_survey()
+    except Exception:
+        pass
+    try:
         from .cutscenes import cutscenes
 
         cutscenes.register()
@@ -389,6 +402,12 @@ def on_disable() -> None:
         from .levelmap import unregister_command
 
         unregister_command()
+    except Exception:
+        pass
+    try:
+        from .surveyor import unregister_command as unregister_survey
+
+        unregister_survey()
     except Exception:
         pass
     try:
