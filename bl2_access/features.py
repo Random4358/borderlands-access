@@ -955,17 +955,35 @@ class Features:
                 return 1e12
             return game.relative(snap.eye, snap.yaw, snap.pitch, w.pos).dist
 
-        points.sort(key=lambda w: (not w.active, dist(w)))
+        points.sort(key=lambda w: (w.stale, not w.active, dist(w)))
+        # The things the game has tied to the live objective (the chest to open, the switch to
+        # press). When the objective has no marker of its own, they're where to go.
+        things: list[POI] = []
+        try:
+            for actor, name, text in quests.objective_objects(snap.pc):
+                things.append(POI(f"{text or 'Objective'}: {name}", game.weak(actor), QUEST))
+        except Exception:
+            pass
+        live_points = [w for w in points if w.active and not w.stale]
         if info is not None:
-            first = points[0] if points else None
-            entries.append(POI(info.name, first.ptr if first else None, QUEST, text=info.spoken(),
-                               pos=first.pos if first else None))
+            first = live_points[0] if live_points else None
+            if first is not None:
+                entries.append(POI(info.name, first.ptr, QUEST, text=info.spoken(), pos=first.pos))
+            elif things:
+                entries.append(POI(info.name, things[0].ptr, QUEST, text=info.spoken()))
+            else:
+                entries.append(POI(info.name, None, QUEST, text=info.spoken()))
+        entries += things
         for w in points:
-            entries.append(POI(w.label, w.ptr, QUEST, pos=w.pos))
+            if not w.stale:
+                entries.append(POI(w.label, w.ptr, QUEST, pos=w.pos))
+        for w in points:
+            if w.stale:
+                entries.append(POI(w.label, w.ptr, QUEST, pos=w.pos))
         try:   # once per objective: what it needs, for the log (logs/objectives.txt)
             from . import trace
 
-            act = next((w for w in points if w.active and w.pos is not None), None)
+            act = next((w for w in points if w.active and not w.stale and w.pos is not None), None)
             if act is not None:
                 written = quests.record_objective(snap.pc, act.label, act.pos)
                 if written:
@@ -1189,8 +1207,15 @@ class Features:
                 return poi.name, pos, poi.actor
         from . import quests
 
-        points = [w for w in quests.waypoints(snap.pc) if w.pos is not None]
+        points = [w for w in quests.waypoints(snap.pc) if w.pos is not None and not w.stale]
         if not points:
+            try:
+                things = quests.objective_objects(snap.pc)
+            except Exception:
+                things = []
+            if things:
+                actor, name, text = things[0]
+                return f"{text or 'Objective'}: {name}", game.location(actor), actor
             return None
         points.sort(key=lambda w: (not w.active, game.relative(snap.eye, snap.yaw, snap.pitch, w.pos).dist))
         w = points[0]

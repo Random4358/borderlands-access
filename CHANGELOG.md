@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Objectives point at the right thing**: the game can leave a finished objective's marker up (the Defend Claptrap
+  marker stays during Find new gear, over open ground). The mod used to call it by the current objective's name and
+  lead you there. Now it keeps its own name, says it's finished, and isn't used for guidance. Instead the mod asks
+  the game which objects are tied to the current objective (the chest to open, the switch to press) and points the
+  Quest objectives entries and the beacon at them.
 - **Floating markers go on the ground**: a marker with nothing at it can float well above open ground (Find new gear is
   3.5 m up over flat ground). The place to go is now the ground right below it, so you arrive there instead of being
   told it's above you and sent looking for a way up. A marker on a ledge or an upper floor stays where it is.

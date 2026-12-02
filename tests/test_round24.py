@@ -341,7 +341,36 @@ blind_stage = NS(Name="FindGearSet", Class=NS(Name="MissionObjectiveSetDefinitio
 progress[:] = [1, 1, 1, 1, 1, 1, 0, 0, 0]
 trk.MissionList = [rec2(MissionDef=blind, Status=1, ObjectivesProgress=progress, ActiveObjectiveSet=blind_stage)]
 wps = Q.waypoints(qpc)
-assert wps and wps[0].label == "Find new gear", [w.label for w in wps]
+# the game left the Defend Claptrap marker up: it keeps its own name, is marked finished, and
+# isn't used to lead anywhere (it pointed at open ground while Find new gear was live)
+assert wps and wps[0].label == "Defend Claptrap, finished" and wps[0].stale and not wps[0].active, \
+    [(w.label, w.stale, w.active) for w in wps]
+assert any(n.startswith("stale marker: 'Defend Claptrap'") and "Find new gear" in n for n in notes), notes
+# a marker whose objective isn't known is still named after the live objective
+trk.MissionWaypoints = [rec2(Mission=blind, WaypointActor=claptrap)]
+assert Q.waypoints(qpc)[0].label == "Find new gear" and not Q.waypoints(qpc)[0].stale
+# the thing the game ties to the live objective (the chest it's about) is found from its links
+stash_chain = [NS(Name=n) for n in ("WillowInteractiveObject", "Actor")]
+stash = NS(Name="WillowInteractiveObject_258", Class=NS(Name="WillowInteractiveObject", _superfields=lambda: stash_chain),
+           Location=NS(X=2600.0, Y=300.0, Z=0.0), bDeleteMe=False)
+stash._path_name = lambda: "Glacial_P.TheWorld:PersistentLevel.WillowInteractiveObject_258"
+link = NS(Name="BehaviorSequenceEnableByMission_3", LinkedMission=blind, LinkedObjective=objs[6], Outer=stash,
+          Class=NS(Name="BehaviorSequenceEnableByMission"))
+link._path_name = lambda: "Glacial_P.TheWorld:PersistentLevel.WillowInteractiveObject_258.BehaviorSequenceEnableByMission_3"
+other = NS(Name="BehaviorSequenceEnableByMission_9", LinkedMission=blind, LinkedObjective=objs[1], Outer=claptrap,
+           Class=NS(Name="BehaviorSequenceEnableByMission"))
+other._path_name = lambda: "Glacial_P.TheWorld:PersistentLevel.X.BehaviorSequenceEnableByMission_9"
+objects["BehaviorSequenceEnableByMission"] = [link, other]
+Q._objects_cache.clear()
+saved_dn = Q.game.display_name
+Q.game.display_name = lambda a: "Claptrap's Secret Stash" if a is stash else saved_dn(a)
+things = Q.objective_objects(qpc)
+print("objective things:", [(n, t) for _a, n, t in things])
+assert [(a, n, t) for a, n, t in things] == [(stash, "Claptrap's Secret Stash", "Find new gear")], things
+assert any(n.startswith("objective links for Ep2 stage FindGearSet (2)") and "Find new gear" in n for n in notes)
+trk.MissionWaypoints = [rec2(Mission=blind, Objective=objs[1], WaypointActor=claptrap)]
+objects["BehaviorSequenceEnableByMission"] = []; Q._objects_cache.clear()
+Q.game.display_name = saved_dn
 print("marker label OK")
 
 # --- arriving at a marker on a ledge: not "arrived" while it's 3 m up; what's near it is said

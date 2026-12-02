@@ -310,6 +310,7 @@ class Waypoint:
     ptr: Any                                   # WeakPointer to the marked actor, or None
     pos: tuple[float, float, float] | None     # where it is (fixed points have no actor)
     active: bool                               # belongs to the tracked mission
+    stale: bool = False                        # left over from an objective that's finished
 
 
 _logged_layout = False
@@ -433,6 +434,7 @@ def waypoints(pc: Any) -> list[Waypoint]:
         trace.note("waypoint record fields: " + ", ".join(
             f"{n}={game.class_name(v) or type(v).__name__}" for n, v in _fields(records[0])))
     live = _live_objective_text(trk, active)
+    live_defs = _live_defs(trk, active)
     out: list[Waypoint] = []
     seen: set = set()
     for rec in records:
@@ -456,12 +458,162 @@ def waypoints(pc: Any) -> list[Waypoint]:
         mission, objective = found.get("mission"), found.get("objective")
         is_active = mission is None or active is None or mission == active
         text = (_text(objective, "ProgressMessage") if objective is not None else "") or "Objective waypoint"
-        if is_active and live:
-            text = live   # a marker can keep the label of a finished objective (Blindsided)
+        # A marker the game still shows for an objective that's finished (the Defend Claptrap
+        # marker stays up during Find new gear, on open ground): keep its own name, say it's
+        # finished, and never lead anyone there. Only a marker whose objective isn't known is
+        # named after the live objective.
+        stale = (is_active and objective is not None and live_defs is not None
+                 and not any(objective == d for d in live_defs))
+        if stale:
+            _note_once(f"stale marker: '{text}' at ({pos[0]:.0f}, {pos[1]:.0f}, {pos[2]:.0f}) belongs to a finished "
+                       f"objective; the live one is '{live}'" if pos else f"stale marker: '{text}'")
+            text = f"{text}, finished"
+        elif is_active and live:
+            text = live
         if not is_active and mission is not None:
             text = f"{_text(mission, 'MissionName') or 'Other mission'}: {text}"
-        out.append(Waypoint(text, game.weak(actor) if actor is not None else None, pos, is_active))
+        out.append(Waypoint(text, game.weak(actor) if actor is not None else None, pos,
+                            is_active and not stale, stale))
     return out
+
+
+_noted: set[str] = set()
+
+
+def _note_once(text: str) -> None:
+    if text in _noted:
+        return
+    _noted.add(text)
+    from . import trace
+
+    trace.note(text)
+
+
+def _live_defs(trk: Any, mission: Any) -> list[Any] | None:
+    """The unfinished objective definitions of the mission's live stage, or None if unknown."""
+    if trk is None or mission is None:
+        return None
+    entry = _entry_for(trk, mission)
+    stage = _active_set(entry)
+    if stage is None:
+        return None
+    try:
+        stage_defs = list(stage.ObjectiveDefinitions)
+    except Exception:
+        return None
+    defs = _objective_defs(mission)
+    counts = _progress_counts(entry, len(defs))
+    out = []
+    for i, d in enumerate(defs):
+        if any(d == s for s in stage_defs):
+            o = Objective("x", counts[i] if counts else None, _needed(d))
+            if not o.done:
+                out.append(d)
+    return out
+
+
+# ------------------------------------------------------------------ the things an objective is about
+LINK_CLASSES = ("BehaviorSequenceEnableByMission", "SequenceEventEnableByMission", "MissionObjectiveWaypointComponent",
+                "WillowSeqAct_WaypointObjective", "Behavior_UpdateMissionObjective")
+_objects_cache: dict[tuple, tuple[float, list]] = {}
+
+
+def _owner_actor(obj: Any) -> Any:
+    """The placed actor an instanced object belongs to: its Originator (level script events) or
+    the first actor up its Outer chain."""
+    for name in ("Originator", "Owner", "TargetActor", "Target"):
+        try:
+            v = getattr(obj, name)
+        except Exception:
+            continue
+        if _is_obj(v) and _placed(v):
+            return v
+    o = obj
+    for _ in range(6):
+        try:
+            o = o.Outer
+        except Exception:
+            return None
+        if o is None:
+            return None
+        if _placed(o):
+            return o
+    return None
+
+
+def objective_objects(pc: Any) -> list[tuple[Any, str, str]]:
+    """Things in the level the game has tied to the live objective (a chest, a switch, a
+    person): (actor, its name, the objective's text). Found from the game's own links
+    (objects with a LinkedMission / LinkedObjective, and level-script events), not guessed.
+    Looked up at most every 10 s per stage; all links found are logged once."""
+    import time
+
+    import unrealsdk
+
+    trk = tracker(pc)
+    try:
+        mission = trk.ActiveMission if trk is not None else None
+    except Exception:
+        mission = None
+    if mission is None:
+        return []
+    entry = _entry_for(trk, mission)
+    stage = _active_set(entry)
+    live = _live_defs(trk, mission) or []
+    key = (str(getattr(mission, "Name", "")), str(getattr(stage, "Name", "")))
+    now = time.perf_counter()
+    cached = _objects_cache.get(key)
+    if cached is not None and now - cached[0] < 10.0:
+        out = []
+        for ptr, name, text in cached[1]:
+            a = game.deref(ptr)
+            if a is not None:
+                out.append((a, name, text))
+        return out
+    found, log = [], []
+    for cls in LINK_CLASSES:
+        try:
+            objs = unrealsdk.find_all(cls, exact=False)
+        except Exception:
+            continue
+        for o in objs:
+            try:
+                if "Default__" in str(o._path_name()):
+                    continue
+            except Exception:
+                continue
+            lm = lo = None
+            for n in ("LinkedMission", "Mission", "MissionDefinition"):
+                try:
+                    v = getattr(o, n)
+                except Exception:
+                    continue
+                if v is not None:
+                    lm = v
+                    break
+            for n in ("LinkedObjective", "MissionObjective", "Objective"):
+                try:
+                    v = getattr(o, n)
+                except Exception:
+                    continue
+                if v is not None:
+                    lo = v
+                    break
+            if lm != mission and not any(lo == d for d in live):
+                continue
+            actor = _owner_actor(o)
+            otext = _text(lo, "ProgressMessage") if lo is not None else ""
+            log.append(f"{cls} {getattr(o, 'Name', '?')}: objective {getattr(lo, 'Name', None)} "
+                       f"('{otext}'), on {game.class_name(actor) if actor is not None else 'nothing placed'} "
+                       f"{getattr(actor, 'Name', '') if actor is not None else ''}")
+            if actor is None or not any(lo == d for d in live):
+                continue
+            if any(a is actor for a, _n, _t in found):
+                continue
+            found.append((actor, game.display_name(actor), otext))
+    _objects_cache[key] = (now, [(game.weak(a), n, t) for a, n, t in found])
+    _note_once(f"objective links for {key[0]} stage {key[1]} ({len(log)}): " + "; ".join(log[:20]))
+    return found
 
 
 def _marker_only(actor: Any) -> bool:
