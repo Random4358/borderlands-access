@@ -519,26 +519,42 @@ _objects_cache: dict[tuple, tuple[float, list]] = {}
 
 
 def _owner_actor(obj: Any) -> Any:
-    """The placed actor an instanced object belongs to: its Originator (level script events) or
-    the first actor up its Outer chain."""
-    for name in ("Originator", "Owner", "TargetActor", "Target"):
-        try:
-            v = getattr(obj, name)
-        except Exception:
-            continue
-        if _is_obj(v) and _placed(v):
-            return v
+    """The placed actor an instanced object belongs to: its Originator (level script events,
+    also one level up: a mission condition on a Touch event belongs to the event's trigger) or the
+    first actor up its Outer chain. A spawn point (PopulationOpportunityPoint) stands for what it
+    spawned there: the usable thing at that spot, if there is one (the Find new gear chest)."""
     o = obj
-    for _ in range(6):
+    for _ in range(7):
+        if o is None:
+            return None
+        for name in ("Originator", "Owner", "TargetActor", "Target"):
+            try:
+                v = getattr(o, name)
+            except Exception:
+                continue
+            if _is_obj(v) and _placed(v):
+                return _spawned_at(v)
+        if o is not obj and _placed(o):
+            return _spawned_at(o)
         try:
             o = o.Outer
         except Exception:
             return None
-        if o is None:
-            return None
-        if _placed(o):
-            return o
     return None
+
+
+def _spawned_at(actor: Any) -> Any:
+    if "Population" not in game.class_name(actor) and "Spawn" not in game.class_name(actor):
+        return actor
+    import math
+
+    here = game.location(actor)
+    best, best_d = actor, 200.0
+    for a in game.world_actors(["WillowInteractiveObject", "WillowPickup"]):
+        q = game.location(a)
+        if here is not None and q is not None and math.dist(q, here) < best_d:
+            best, best_d = a, math.dist(q, here)
+    return best
 
 
 def objective_objects(pc: Any) -> list[tuple[Any, str, str]]:
@@ -591,14 +607,17 @@ def objective_objects(pc: Any) -> list[tuple[Any, str, str]]:
                 if v is not None:
                     lm = v
                     break
-            for n in ("LinkedObjective", "MissionObjective", "Objective"):
-                try:
-                    v = getattr(o, n)
-                except Exception:
+            for holder in (o, getattr(o, "WaypointInfo", None)):   # waypoint components keep it in WaypointInfo
+                if holder is None or lo is not None:
                     continue
-                if v is not None:
-                    lo = v
-                    break
+                for n in ("LinkedObjective", "MissionObjective", "Objective"):
+                    try:
+                        v = getattr(holder, n)
+                    except Exception:
+                        continue
+                    if v is not None:
+                        lo = v
+                        break
             if lm != mission and not any(lo == d for d in live):
                 continue
             actor = _owner_actor(o)
@@ -611,6 +630,8 @@ def objective_objects(pc: Any) -> list[tuple[Any, str, str]]:
             if any(a is actor for a, _n, _t in found):
                 continue
             found.append((actor, game.display_name(actor), otext))
+    # things to use or pick up first (the chest), triggers and areas after
+    found.sort(key=lambda f: 0 if re.search(r"(?i)interactive|pickup|pawn|vending", game.class_name(f[0])) else 1)
     _objects_cache[key] = (now, [(game.weak(a), n, t) for a, n, t in found])
     _note_once(f"objective links for {key[0]} stage {key[1]} ({len(log)}): " + "; ".join(log[:20]))
     return found

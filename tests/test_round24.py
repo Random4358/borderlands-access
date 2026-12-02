@@ -368,6 +368,37 @@ things = Q.objective_objects(qpc)
 print("objective things:", [(n, t) for _a, n, t in things])
 assert [(a, n, t) for a, n, t in things] == [(stash, "Claptrap's Secret Stash", "Find new gear")], things
 assert any(n.startswith("objective links for Ep2 stage FindGearSet (2)") and "Find new gear" in n for n in notes)
+# as in the game's own data (logs/levels/Glacial_P.jsonl): the Find new gear marker is a waypoint
+# component on the chest's spawn point, with the objective inside its WaypointInfo; the chest is
+# spawned at that point. A Touch event's mission condition belongs to the event's trigger.
+objects["BehaviorSequenceEnableByMission"] = []
+def placed(cls, name, x, y, z):
+    ch = [NS(Name=n) for n in (cls, "Actor")]
+    a = NS(Name=name, Class=NS(Name=cls, _superfields=lambda: ch), Location=NS(X=x, Y=y, Z=z), bDeleteMe=False)
+    a._path_name = lambda: f"Glacial_Dynamic.TheWorld:PersistentLevel.{name}"
+    return a
+spawn = placed("PopulationOpportunityPoint", "PopulationOpportunityPoint_2", 29524.0, 256.0, 5966.0)
+chest = placed("WillowInteractiveObject", "WillowInteractiveObject_53", 29530.0, 250.0, 5966.0)
+far_chest = placed("WillowInteractiveObject", "WillowInteractiveObject_7", 1000.0, 0.0, 0.0)
+objects["WillowInteractiveObject"] = [far_chest, chest]
+comp = NS(Name="MissionObjectiveWaypointComponent_8", Class=NS(Name="MissionObjectiveWaypointComponent"),
+          WaypointInfo=NS(LinkedObjective=objs[6]), Outer=spawn)
+comp._path_name = lambda: "Glacial_Dynamic.TheWorld:PersistentLevel.PopulationOpportunityPoint_2.MissionObjectiveWaypointComponent_8"
+trigger = placed("WillowTrigger", "WillowTrigger_32", 29600.0, 250.0, 5966.0)
+touch = NS(Name="SeqEvent_Touch_48", Originator=trigger, Outer=NS(Name="Main_Sequence", Outer=None))
+cond = NS(Name="SequenceEventEnableByMission_1", LinkedMission=blind, LinkedObjective=objs[6], Outer=touch,
+          Class=NS(Name="SequenceEventEnableByMission"))
+cond._path_name = lambda: "Glacial_Dynamic.TheWorld:PersistentLevel.Main_Sequence.SeqEvent_Touch_48.SequenceEventEnableByMission_1"
+objects["MissionObjectiveWaypointComponent"] = [comp]
+objects["SequenceEventEnableByMission"] = [cond]
+Q._objects_cache.clear()
+Q.game.display_name = lambda a: "Hyperion Chest" if a is chest else ("Trigger" if a is trigger else saved_dn(a))
+found = Q.objective_objects(qpc)
+print("from the game's data:", [(n, t) for _a, n, t in found])
+assert [a for a, _n, _t in found] == [chest, trigger], found
+assert found[0][1:] == ("Hyperion Chest", "Find new gear")
+Q.game.display_name = saved_dn
+objects["MissionObjectiveWaypointComponent"] = []; objects["SequenceEventEnableByMission"] = []; objects["WillowInteractiveObject"] = []
 trk.MissionWaypoints = [rec2(Mission=blind, Objective=objs[1], WaypointActor=claptrap)]
 objects["BehaviorSequenceEnableByMission"] = []; Q._objects_cache.clear()
 Q.game.display_name = saved_dn
