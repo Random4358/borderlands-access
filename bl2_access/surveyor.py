@@ -15,6 +15,7 @@ they're shipped with the mod).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -27,6 +28,9 @@ BACKGROUND = 0.003       # and in the background
 BACKGROUND_DELAY = 30.0  # seconds after entering a level before a background survey starts
 SETTLE = 12.0            # seconds after a level loads (in "all" mode) before surveying it
 SKIP_MAPS = {"menumap", "loader", "fakeentry_p", "testmap"}
+MAX_ATTEMPTS = 2         # "all" mode: a level that fails (or crashes the game) this often is skipped
+LOAD_TIMEOUT = 150.0     # seconds to wait for a level to load before trying another way / skipping
+MIN_POINTS = 500         # a survey that found less floor than this is wrong (line tests failing): not saved
 GAMEPLAY_CLASSES = ["NavigationPoint", "WillowInteractiveObject", "PopulationOpportunityPoint", "WillowTrigger",
                     "StationTeleporterExitPoint", "FastTravelStation", "LevelTravelStation", "WillowAIPawn"]
 
@@ -91,15 +95,48 @@ class Surveyor:
         self.seen_map = ""
         self.failed: set[str] = set()
         self.started_at = 0.0
+        self.world: Any = None      # the level itself, which line tests are run through
+
+    # ---------------------------------------------------------------- "all" mode bookkeeping
+    def _progress_file(self) -> str:
+        from .trace import LOG_DIR
+
+        return os.path.join(LOG_DIR, "survey_all.json")
+
+    def _attempts(self) -> dict:
+        try:
+            with open(self._progress_file(), encoding="utf-8") as f:
+                return json.load(f).get("attempts", {})
+        except Exception:
+            return {}
+
+    def _count_attempt(self, raw: str) -> None:
+        """Written before a level is loaded, so a level that crashes the game is known about
+        when the run is started again."""
+        att = self._attempts()
+        att[raw] = att.get(raw, 0) + 1
+        try:
+            os.makedirs(os.path.dirname(self._progress_file()), exist_ok=True)
+            with open(self._progress_file(), "w", encoding="utf-8") as f:
+                json.dump({"attempts": att}, f, indent=1)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------------- asking
     def request(self, what: str) -> str:
         from .navmap import MAP_DIR
 
         if what.strip().lower() == "all":
+            att = self._attempts()
             todo = [m for m in all_levels() if not os.path.exists(os.path.join(MAP_DIR, f"{m}.nav"))]
-            self.queue, self.mode = todo, "all"
+            skipped = [m for m in todo if att.get(m, 0) >= MAX_ATTEMPTS]
+            todo = [m for m in todo if m not in skipped]
+            self.queue, self.mode, self.opened, self.tried_start = todo, "all", "", False
             self.cancel_survey()
+            from . import trace
+
+            trace.note(f"survey all: {len(todo)} levels to do: {', '.join(todo)}"
+                       + (f"; skipped after {MAX_ATTEMPTS} failed tries: {', '.join(skipped)}" if skipped else ""))
             return f"Surveying all levels: {len(todo)} without a map. Each one loads in turn"
         pc = game.pc()
         if self._start(pc, "now"):
@@ -119,7 +156,10 @@ class Surveyor:
         bounds = level_bounds(pc)
         if bounds is None:
             return False
-        self.survey = Survey(lambda a, b: game.fast_trace(pawn, a, b), bounds)
+        # Line tests run through the level itself (it doesn't die or respawn the way your
+        # character does), fetched fresh each frame.
+        self.world = pc.WorldInfo
+        self.survey = Survey(lambda a, b: game.fast_trace(self.world, a, b), bounds)
         self.map, self.mode, self.told = raw, mode, 0
         self.budget = BACKGROUND if mode == "background" else FULL_SPEED
         self.started_at = time.perf_counter()
@@ -128,6 +168,14 @@ class Surveyor:
 
         trace.note(f"survey: {raw} ({mode}): {m.nx} by {m.ny} m, heights {bounds[2]:.0f} to {bounds[5]:.0f}")
         return True
+
+    def _console(self, pc: Any, command: str) -> None:
+        for args in ((command, False), (command,)):
+            try:
+                pc.ConsoleCommand(*args)
+                return
+            except Exception:
+                continue
 
     # ---------------------------------------------------------------- every frame
     def tick(self) -> None:
@@ -154,19 +202,22 @@ class Surveyor:
                 self.mode = ""
                 speech.say("All levels surveyed", interrupt=False)
             elif raw.lower() != self.queue[0].lower():
-                if now - self.arrived > 5.0 and getattr(self, "opened", "") != self.queue[0]:
-                    self.opened = self.queue[0]
-                    try:
-                        pc.ConsoleCommand(f"open {self.queue[0]}", False)
-                    except Exception:
-                        try:
-                            pc.ConsoleCommand(f"open {self.queue[0]}")
-                        except Exception:
-                            pass
-                elif now - self.arrived > 120.0:        # it didn't load (a DLC not owned, say)
+                nxt = self.queue[0]
+                if now - self.arrived > 5.0 and getattr(self, "opened", "") != nxt:
                     from . import trace
 
-                    trace.note(f"survey: couldn't load {self.queue[0]}; skipped")
+                    self.opened, self.tried_start, self.open_at = nxt, False, now
+                    self._count_attempt(nxt)
+                    trace.note(f"survey all: loading {nxt} ({len(self.queue)} to go)")
+                    self._console(pc, f"open {nxt}")
+                elif (getattr(self, "opened", "") == nxt and not self.tried_start
+                        and now - getattr(self, "open_at", now) > LOAD_TIMEOUT / 2):
+                    self.tried_start = True              # "open" didn't load it: UE3's other way
+                    self._console(pc, f"start {nxt}")
+                elif getattr(self, "opened", "") == nxt and now - getattr(self, "open_at", now) > LOAD_TIMEOUT:
+                    from . import trace
+
+                    trace.note(f"survey all: couldn't load {nxt}; skipped")
                     self.queue.pop(0)
                     self.arrived = now
             elif now - self.arrived > SETTLE:
@@ -181,12 +232,24 @@ class Surveyor:
         if self.survey is None:
             return
         try:
+            self.world = pc.WorldInfo
+        except Exception:
+            return
+        try:
             state = self.survey.step(self.budget)
         except Exception as e:  # noqa: BLE001
             from . import trace
 
             trace.note(f"survey: {self.map} failed: {type(e).__name__}: {e}")
-            self.failed.add(self.map)
+            if self.mode == "all":
+                self.arrived = now                    # try this level again shortly
+                if self._attempts().get(self.map, 0) >= MAX_ATTEMPTS and self.queue and self.queue[0] == self.map:
+                    trace.note(f"survey all: {self.map} failed {MAX_ATTEMPTS} times; skipped")
+                    self.queue.pop(0)
+                elif self.queue and self.queue[0] == self.map:
+                    self._count_attempt(self.map)
+            else:
+                self.failed.add(self.map)
             self.cancel_survey()
             return
         pct = int(self.survey.progress() * 10)
@@ -203,6 +266,15 @@ class Surveyor:
         s, raw = self.survey, self.map
         path = os.path.join(navmap.MAP_DIR, f"{raw}.nav")
         took = time.perf_counter() - self.started_at
+        if len(s.map) < MIN_POINTS:
+            trace.note(f"survey: {raw} found only {len(s.map)} points of floor; something went wrong, not saved")
+            self.failed.add(raw)
+            if self.mode == "all" and self.queue and self.queue[0] == raw:
+                self.queue.pop(0)
+            self.cancel_survey()
+            if self.mode != "all":
+                self.mode = ""
+            return
         s.map.save(path, {"map": raw, "traces": s.traces, "seconds": round(took),
                           "time": time.strftime("%Y-%m-%d %H:%M:%S")})
         navmap._loaded.pop(raw, None)            # use it straight away

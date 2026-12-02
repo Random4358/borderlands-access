@@ -189,6 +189,8 @@ print("beacon on a surveyed map OK")
 # --- the surveyor: this level at full speed, saved where it's used straight away
 import bl2_access.surveyor as SV
 from bl2_access.surveyor import surveyor
+T.LOG_DIR = tempfile.mkdtemp()            # the all-levels bookkeeping goes here, not the real logs
+SV.MIN_POINTS = 50                        # the test level is small
 class Act:
     def __init__(s, x, y, z): s.Location = NS(X=x, Y=y, Z=z)
 acts = [Act(x, y, 0.0) for x, y in ((0, 0), (1800, 1400), (900, 700), (300, 1100), (1400, 500), (100, 100))]
@@ -250,6 +252,37 @@ for _ in range(60):
         break
 assert os.path.exists(os.path.join(d, "Ice_P.nav")) and said[-1][0] == "All levels surveyed", said[-2:]
 print("all levels OK")
+
+# --- unattended safety: line tests that stop answering (a level change, a loading screen) stop the
+# survey instead of being taken for open space, and nothing is saved; in "all" mode the level is retried
+# and skipped after two failures; a level that failed to load is remembered across runs
+import json as _json
+answers = [0]
+def flaky(pawn, a, b):
+    answers[0] += 1
+    return None if answers[0] > 300 else trace(a, b)
+G_.fast_trace = flaky
+pc2.WorldInfo.GetMapName = lambda b: "Broken_P"
+SV.all_levels = lambda: ["Broken_P"]
+notes.clear(); said.clear()
+SV._cmd("bla_survey all", 10)
+clock[0] += SV.SETTLE + 1
+for _ in range(400):
+    clock[0] += 0.5
+    surveyor.tick()
+    if surveyor.mode == "":
+        break
+print("flaky:", [n for n in notes if "Broken_P" in n][:6])
+assert not os.path.exists(os.path.join(d, "Broken_P.nav"))
+assert any("survey: Broken_P failed" in n and "stopped answering" in n for n in notes), notes
+assert any("Broken_P failed 2 times; skipped" in n for n in notes), notes
+att = _json.load(open(os.path.join(T.LOG_DIR, "survey_all.json")))["attempts"]
+assert att.get("Broken_P", 0) >= 2, att
+SV._cmd("bla_survey all", 10)
+assert any("skipped after 2 failed tries: Broken_P" in n for n in notes), notes
+surveyor.mode = ""; surveyor.queue = []
+G_.fast_trace = lambda pawn, a, b: trace(a, b)
+print("unattended safety OK")
 
 G_.world_actors, G_.player_pawn, G_.fast_trace, G_.FLOOR_SEEN, G_.location, G_.pc = saved2
 shutil.rmtree(d, ignore_errors=True)

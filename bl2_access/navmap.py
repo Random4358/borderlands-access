@@ -195,7 +195,12 @@ class Survey:
 
     def _blocked(self, a: Point, b: Point) -> bool:
         self.traces += 1
-        return self.trace(a, b) is False
+        r = self.trace(a, b)
+        if r is None:
+            # Line tests stopped working (a level change, a loading screen): stop rather than
+            # take "no answer" for open space and save a wrong map.
+            raise RuntimeError("line tests stopped answering")
+        return r is False
 
     def floors(self, x: float, y: float) -> list[float]:
         """Every floor you could stand on at (x, y), top down."""
